@@ -6,7 +6,7 @@ A desktop app for a barbershop. Customers book appointments, and staff manage cl
 
 - **Role-based logins** for owner, administrator, receptionist and barber, each with its own view and permissions
 - **Secure passwords** hashed with bcrypt
-- **Email verification codes** to confirm bookings (shown in the terminal in demo mode)
+- **Email verification codes** to confirm bookings and new accounts (shown in the terminal in demo mode)
 - **SQLite database** for users, clients, appointments, employees and payslips, with input validation plus add, edit, delete, search and sort
 - **Business reports** drawn as charts with Matplotlib, such as appointments and money made per month
 - **Consistent design** set by a JSON theme file for CustomTkinter
@@ -16,6 +16,8 @@ A desktop app for a barbershop. Customers book appointments, and staff manage cl
 Python · CustomTkinter · SQLite · bcrypt · Matplotlib · JSON
 
 ## Running it
+
+You need Python 3.11 or newer.
 
 ```bash
 pip install -r requirements.txt
@@ -39,3 +41,7 @@ By default the app runs in demo mode and prints booking verification codes to th
 BARBER_EMAIL=you@gmail.com
 BARBER_EMAIL_PASSWORD=your-app-password
 ```
+
+## Java version
+
+I later rebuilt this in Java, split into separate classes with tests: [barbershop-booking-java](https://github.com/maksymilian-lubieniecki/barbershop-booking-java)

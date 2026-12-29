@@ -9,7 +9,7 @@ import re
 import ssl
 import smtplib
 import os
-import random
+import secrets
 from email.message import EmailMessage
 from datetime import datetime, date
 import matplotlib.pyplot as plt    
@@ -30,18 +30,21 @@ class Database:
         conn = sqlite3.connect(self.file)
         conn.execute("PRAGMA foreign_keys = ON")
         cur = conn.cursor()
-        cur.execute(sql, parameters)
-        inserted_id = cur.lastrowid if return_id else None
 
-        if getone:
-            data = cur.fetchone()
-        else:
-            data = cur.fetchall()
+        # close the connection even if the query fails, otherwise the database stays locked
+        try:
+            cur.execute(sql, parameters)
+            inserted_id = cur.lastrowid if return_id else None
 
-        if save:
-            conn.commit()
+            if getone:
+                data = cur.fetchone()
+            else:
+                data = cur.fetchall()
 
-        conn.close()
+            if save:
+                conn.commit()
+        finally:
+            conn.close()
 
         if return_id:
             return inserted_id
@@ -159,7 +162,10 @@ class Validation:
             return False
         start = datetime.strptime("09:00", "%H:%M").time()
         end = datetime.strptime("18:00", "%H:%M").time()
-        return start <= time <= end
+        return start <= time < end
+
+    def in_the_past(date_str, time_str):
+        return datetime.strptime(f"{date_str} {time_str}", "%d/%m/%Y %H:%M") < datetime.now()
 
     def valid_pay(pay):
         if not re.match(r"^\d+(\.\d{1,2})?$", pay):
@@ -184,8 +190,8 @@ class Validation:
     def valid_hoursworked(hoursworked):
         return hoursworked.isdigit() and 0 <= int(hoursworked) <= 99
 
-    def valid_appointment(db, date, time):
-        result = db.run("SELECT COUNT(*) FROM appointment WHERE dateofappointment=? AND timeofappointment=?", (date, time), getone=True)
+    def valid_appointment(db, date, time, ignore_id=0):
+        result = db.run("SELECT COUNT(*) FROM appointment WHERE dateofappointment=? AND timeofappointment=? AND appointmentID<>?", (date, time, ignore_id), getone=True)
         count = result[0] if result else 0
         return count < 3
 
@@ -197,7 +203,7 @@ class EmailVerification:
         self.code = None
 
     def generate_code(self):
-        self.code = str(random.randint(100000, 999999))
+        self.code = str(100000 + secrets.randbelow(900000))
         return self.code
 
     def send_code(self, email_reciever, firstname, surname):
@@ -598,9 +604,8 @@ class BookingFrame(ctk.CTkFrame):
         ctk.CTkLabel(appointment_frame, text="Time").grid(row=2, column=1, sticky="w", padx=10, pady=6)
         self.time_slots = [
             f"{hour:02d}:{minute:02d}"
-            for hour in range(9, 19)
+            for hour in range(9, 18)
             for minute in (0, 30)
-            if not (hour == 18 and minute == 30)
         ]
         
         self.selected_time = ctk.StringVar(value=self.time_slots[0])
@@ -649,7 +654,11 @@ class BookingFrame(ctk.CTkFrame):
             return
 
         if not Validation.valid_appointment_time(time):
-            CTkMessagebox(title="Invalid Appointment Time", message="Appointment time must be between 09:00 and 18:00 in the format (HH:MM).")
+            CTkMessagebox(title="Invalid Appointment Time", message="Appointment time must be from 09:00 up to 17:59 in the format (HH:MM).")
+            return
+
+        if Validation.in_the_past(date, time):
+            CTkMessagebox(title="Invalid Appointment Time", message="That time has already passed today. Please choose a later time.")
             return
 
         if not pay or not Validation.valid_pay(pay):
@@ -694,17 +703,17 @@ class BookingFrame(ctk.CTkFrame):
         header = ctk.CTkFrame(win)
         header.pack(fill="x", padx=10, pady=(10, 5))
 
-        ctk.CTkButton(header, text="<", width=36, command=lambda: self.change_month(-1, title_label, days_frame)).pack(side="left")
+        ctk.CTkButton(header, text="<", width=36, command=lambda: self.change_month(-1, title_label, days_frame, win)).pack(side="left")
         title_label = ctk.CTkLabel(header, text="")
         title_label.pack(side="left", expand=True)
 
-        ctk.CTkButton(header, text=">", width=36, command=lambda: self.change_month(1, title_label, days_frame)).pack(side="right")
+        ctk.CTkButton(header, text=">", width=36, command=lambda: self.change_month(1, title_label, days_frame, win)).pack(side="right")
         days_frame = ctk.CTkFrame(win)
         days_frame.pack(fill="both", expand=True, padx=10, pady=(0, 10))
 
         self.render_calendar(title_label, days_frame, win)
 
-    def change_month(self, delta, title_label, days_frame):
+    def change_month(self, delta, title_label, days_frame, popup):
         month = self.calendar_month + delta
         year = self.calendar_year
         if month < 1:
@@ -716,7 +725,7 @@ class BookingFrame(ctk.CTkFrame):
 
         self.calendar_month = month
         self.calendar_year = year
-        self.render_calendar(title_label, days_frame)
+        self.render_calendar(title_label, days_frame, popup)
 
     def render_calendar(self, title_label, days_frame, popup=None):
         for widget in days_frame.winfo_children():
@@ -1186,7 +1195,7 @@ class Page(ctk.CTkFrame):
 
                 if self.table == "appointment" and c.lower() == "timeofappointment":
                     if not Validation.valid_appointment_time(value):
-                        CTkMessagebox(title="Invalid Appointment Time", message="Appointment time must be between 09:00 and 18:00 in the format (HH:MM).")
+                        CTkMessagebox(title="Invalid Appointment Time", message="Appointment time must be from 09:00 up to 17:59 in the format (HH:MM).")
                         return
                     
                     check = ent["dateofappointment"].get().strip()
@@ -1237,7 +1246,7 @@ class Page(ctk.CTkFrame):
 
                 vals.append(value)
             marks = ",".join("?" * len(cols))
-            self.db.run(f"INSERT INTO {self.table} ({",".join(cols)}) VALUES ({marks})", vals, save=True)
+            self.db.run(f"INSERT INTO {self.table} ({','.join(cols)}) VALUES ({marks})", vals, save=True)
 
             self.load_information()
             win.destroy()
@@ -1321,11 +1330,11 @@ class Page(ctk.CTkFrame):
 
                 if self.table == "appointment" and c.lower() == "timeofappointment":
                     if not Validation.valid_appointment_time(value):
-                        CTkMessagebox(title="Invalid Appointment Time", message="Appointment time must be between 09:00 and 18:00 in the format (HH:MM).")
+                        CTkMessagebox(title="Invalid Appointment Time", message="Appointment time must be from 09:00 up to 17:59 in the format (HH:MM).")
                         return
                     
                     check = ent["dateofappointment"].get().strip()
-                    if check and not Validation.valid_appointment(self.db, check, value):
+                    if check and not Validation.valid_appointment(self.db, check, value, old[0]):
                         CTkMessagebox(title="Appointment Slot Full", message="This time slot is fully booked (max 3 appointments per slot). Please choose a different time.")
                         return
 
@@ -1401,7 +1410,12 @@ class Page(ctk.CTkFrame):
         buttons.pack(pady=10)
 
         def yes():
-            self.db.run(f"DELETE FROM {self.table} WHERE {self.columns[0]}=?", (row_id,), save=True)
+            try:
+                self.db.run(f"DELETE FROM {self.table} WHERE {self.columns[0]}=?", (row_id,), save=True)
+            except sqlite3.IntegrityError:
+                win.destroy()
+                CTkMessagebox(title="Cannot Delete", message="Other records still use this one, so it can't be deleted.")
+                return
 
             self.load_information()
             win.destroy()
@@ -1582,7 +1596,7 @@ class ReportsPage(ctk.CTkFrame):
             graph2.set_title("Service Distribution")
         else:
             graph2.axis("off")
-            graph2.text("No service data")
+            graph2.text(0.5, 0.5, "No service data", ha="center")
 
         graph3.bar(months, revenue_count, width=0.6, label="Money Made")
         graph3.set_xlabel("Month/Year")
